@@ -81,11 +81,13 @@ const SHOW_SOLUTION_PATTERNS = [
 
 function sanitizeState(rawState) {
   const s = rawState && typeof rawState === 'object' ? rawState : {};
-  const turnCount = Number.isInteger(s.turnCount)
-    ? Math.max(0, Math.min(MAX_TURNS, s.turnCount))
+  const parsedTurn = Number(s.turnCount);
+  const turnCount = Number.isFinite(parsedTurn)
+    ? Math.max(0, Math.min(MAX_TURNS, Math.trunc(parsedTurn)))
     : 0;
-  const hintsUsed = Number.isInteger(s.hintsUsed)
-    ? Math.max(0, Math.min(MAX_HINTS, s.hintsUsed))
+  const parsedHints = Number(s.hintsUsed);
+  const hintsUsed = Number.isFinite(parsedHints)
+    ? Math.max(0, Math.min(MAX_HINTS, Math.trunc(parsedHints)))
     : 0;
   const clarificationUsed = Boolean(s.clarificationUsed);
   const runEnded = Boolean(s.runEnded) || turnCount >= MAX_TURNS;
@@ -249,8 +251,8 @@ function buildGeminiSystemPrompt(stateBeforeTurn, newTurnCount) {
       return (
         'THIS IS TURN 1 OF 3 (hintsUsed so far = 0, clarificationUsed = false):\n' +
         '- If the learner answer is completely correct on all 5 checklist items -> classification = "correct".\n' +
-        '- If essential checklist info is missing AND there are NO misconceptions yet -> classification = "missing_info", ask 1 brief neutral clarifying question (NO clues, NO formulas solved, NO numbers like 4, 23, 38, 5).\n' +
-        '- If incorrect or partial (or any misconception is present) -> classification = "incorrect" or "partial", give HINT 1 ONLY: guide them to calculate the first mid using floor((low + high) / 2) with 0-based bounds 0..8 and compare array[mid] with 31. Do NOT reveal mid=4, 23, later steps, or index 5.'
+        '- If essential checklist info is missing AND the learner made ZERO errors/wrong numbers (e.g., only gave accurate initial low=0, high=8) -> classification = "missing_info", ask 1 brief neutral clarifying question (NO clues, NO formulas solved, NO numbers like 4, 23, 38, 5).\n' +
+        '- If the learner states ANY wrong index/value/update/count, says "I don\'t know", or gives an incorrect/partial answer -> classification = "incorrect" or "partial" (NOT "missing_info"), give HINT 1 ONLY: guide them to calculate the first mid using floor((low + high) / 2) with 0-based bounds 0..8 and compare array[mid] with 31. Do NOT reveal mid=4, 23, later steps, or index 5.'
       );
     }
     if (newTurnCount === 2) {
@@ -410,10 +412,15 @@ function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
     .join('\n');
   const combined = `${learnerHistoryText}\n${message}`.toLowerCase();
 
+  const isStuckPhrase =
+    /\b(i\s*don'?t\s*know|idk|no\s*idea|not\s*sure|confused|stuck|help\s*me)\b/i.test(message);
+
   const hasBinarySearchTerms =
+    isStuckPhrase ||
     /\b(low|high|mid|middle|index|indices|array|binary\s*search|target|floor|iteration|step|compare|element)\b/i.test(
       message
-    ) || /\b(0|3|4|5|6|8|23|31|38|56)\b/.test(message);
+    ) ||
+    /\b(0|1|2|3|4|5|6|7|8|9|12|17|23|31|38|42|56)\b/.test(message);
 
   if (!hasBinarySearchTerms) {
     return {
@@ -431,24 +438,32 @@ function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
     };
   }
 
-  // Detect common misconceptions in the current message
+  // Detect common misconceptions or wrong claims in the current message
   const currentLower = message.toLowerCase();
   let misconception = null;
-  if (/\b1\b.*\b9\b/.test(currentLower) && !/\b0\b.*\b8\b/.test(currentLower)) {
+  if (isStuckPhrase) {
+    misconception = 'needing guidance on how to start the Binary Search trace';
+  } else if (/\b1\b.*\b9\b/.test(currentLower) && !/\b0\b.*\b8\b/.test(currentLower)) {
     misconception = 'using 1-based indexing instead of 0-based indexing (0 to 8)';
   } else if (/\b4\.5\b/.test(currentLower)) {
     misconception = 'forgetting to apply floor((low + high) / 2) to get integer mid index 4';
-  } else if (/\blow\s*=\s*4\b/.test(currentLower) && !/\blow\s*=\s*5\b/.test(currentLower)) {
-    misconception = 'updating low = mid instead of low = mid + 1 (5)';
-  } else if (/\bhigh\s*=\s*6\b/.test(currentLower) && !/\bhigh\s*=\s*5\b/.test(currentLower)) {
-    misconception = 'updating high = mid instead of high = mid - 1 (5)';
+  } else if (/\blow\s*=\s*(?:1|2|3|4|6|7|8)\b/.test(currentLower) && !/\blow\s*=\s*0\b/.test(currentLower) && !/\blow\s*=\s*5\b/.test(currentLower)) {
+    misconception = 'incorrect low boundary value or update (should start at 0 and update to mid + 1 = 5)';
+  } else if (/\bhigh\s*=\s*(?:0|1|2|3|4|6|7|9)\b/.test(currentLower) && !/\bhigh\s*=\s*8\b/.test(currentLower) && !/\bhigh\s*=\s*5\b/.test(currentLower)) {
+    misconception = 'incorrect high boundary value or update (should start at 8 and update to mid - 1 = 5)';
+  } else if (/\bmid\s*(?:index)?\s*(?:is|=|:)?\s*(?:0|1|2|3|7|8|9)\b/i.test(currentLower)) {
+    misconception = 'incorrect mid index calculation using floor((low + high) / 2)';
   } else if (
-    /(?:found|located|final\s+index|result)\s*(?:is|=|:|\s+at)?\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8)\b/i.test(
+    /(?:found|located|final\s+index|result|answer)\s*(?:is|=|:|\s+at)?\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(
       message
     ) ||
-    /\b(?:2|4|5)\s*(?:middle\s*elements|inspections|iterations|checks)/i.test(message)
+    /\btarget(?:\s+31)?\s+(?:is\s+)?at\s+(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(message) ||
+    /^\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\s*$/i.test(currentLower.trim()) ||
+    /\b(?:1|2|4|5|6)\s*(?:middle\s*elements|inspections|iterations|checks|steps)/i.test(message)
   ) {
     misconception = 'incorrect final index or count of middle elements inspected';
+  } else if (/^\s*(?:no|wrong|guess|\d+)\s*$/i.test(currentLower.trim())) {
+    misconception = 'incomplete or incorrect numerical guess without tracing Binary Search';
   }
 
   // Check completeness against the 5 checklist items

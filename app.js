@@ -220,17 +220,31 @@
       }
 
       // Sync authoritative state returned by the server
+      const serverState =
+        data && typeof data.state === 'object' && data.state !== null ? data.state : data;
+      const parsedTurn = Number(serverState?.turnCount);
+      const parsedHints = Number(serverState?.hintsUsed);
+      const nextTurnCount = Number.isFinite(parsedTurn)
+        ? Math.max(0, Math.min(MAX_TURNS, Math.trunc(parsedTurn)))
+        : Math.min(MAX_TURNS, priorState.turnCount + 1);
+      const nextHintsUsed = Number.isFinite(parsedHints)
+        ? Math.max(0, Math.min(MAX_HINTS, Math.trunc(parsedHints)))
+        : priorState.hintsUsed;
+
       state = {
-        turnCount: data.state.turnCount,
-        hintsUsed: data.state.hintsUsed,
-        clarificationUsed: data.state.clarificationUsed,
-        runEnded: data.state.runEnded,
+        turnCount: nextTurnCount,
+        hintsUsed: nextHintsUsed,
+        clarificationUsed: Boolean(serverState?.clarificationUsed),
+        runEnded: Boolean(serverState?.runEnded),
         history: [
           ...priorState.history,
           { role: 'learner', content: action === 'show_solution' ? 'Show Solution' : message },
           { role: 'tutor', content: data.tutorMessage },
         ],
       };
+
+      // Immediately update Turn X / 3 and Hints X / 2 badges in the DOM
+      updateControlsUI();
 
       appendMessage({
         role: 'tutor',

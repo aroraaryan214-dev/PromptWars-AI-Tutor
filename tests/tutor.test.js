@@ -1,5 +1,7 @@
 const assert = require('assert');
+const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 
 const handler = require(path.resolve(__dirname, '../api/tutor.js'));
 
@@ -400,6 +402,139 @@ test('7. Fallback mode activates cleanly when Gemini API fails or times out', as
     assert.strictEqual(res.payload.state.runEnded, true);
   } finally {
     httpFailMock.restore();
+  }
+});
+
+test('8. Short wrong answers and stuck phrases increment turnCount and hintsUsed', async () => {
+  const origKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  try {
+    for (const wrongInput of ['mid=3', 'index 2', "I don't know", '4']) {
+      const res = await invokeTutor({
+        body: { message: wrongInput, state: createInitialState() },
+      });
+      assert.strictEqual(res.statusCode, 200, `Expected 200 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.state.turnCount, 1, `Expected turnCount=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.state.hintsUsed, 1, `Expected hintsUsed=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.responseType, 'hint_1', `Expected hint_1 for "${wrongInput}"`);
+    }
+  } finally {
+    if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
+  }
+});
+
+test('9. Frontend app.js immediately updates Turn X / 3 and Hints X / 2 DOM badges on wrong answers', async () => {
+  const origKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  function makeElement(id) {
+    const listeners = {};
+    const el = {
+      id,
+      textContent: '',
+      value: '',
+      hidden: false,
+      disabled: false,
+      className: '',
+      scrollTop: 0,
+      scrollHeight: 100,
+      children: [],
+      classList: {
+        add(cls) {
+          el.className = el.className ? `${el.className} ${cls}` : cls;
+        },
+      },
+      appendChild(child) {
+        el.children.push(child);
+      },
+      focus() {},
+      addEventListener(type, fn) {
+        listeners[type] = listeners[type] || [];
+        listeners[type].push(fn);
+      },
+      async trigger(type, event = { preventDefault() {} }) {
+        for (const fn of listeners[type] || []) {
+          await fn(event);
+        }
+      },
+    };
+    return el;
+  }
+
+  const domElements = new Map([
+    ['turn-badge', makeElement('turn-badge')],
+    ['hint-badge', makeElement('hint-badge')],
+    ['chat-log', makeElement('chat-log')],
+    ['loading-indicator', makeElement('loading-indicator')],
+    ['summary-card', makeElement('summary-card')],
+    ['summary-label-badge', makeElement('summary-label-badge')],
+    ['summary-reason', makeElement('summary-reason')],
+    ['summary-next-step', makeElement('summary-next-step')],
+    ['worked-solution-section', makeElement('worked-solution-section')],
+    ['solution-table-body', makeElement('solution-table-body')],
+    ['solution-final-note', makeElement('solution-final-note')],
+    ['chat-form', makeElement('chat-form')],
+    ['learner-input', makeElement('learner-input')],
+    ['send-btn', makeElement('send-btn')],
+    ['show-solution-btn', makeElement('show-solution-btn')],
+    ['new-run-btn', makeElement('new-run-btn')],
+    ['composer-status', makeElement('composer-status')],
+  ]);
+
+  const documentMock = {
+    getElementById(id) {
+      return domElements.get(id) || null;
+    },
+    createElement(tag) {
+      return makeElement(tag);
+    },
+  };
+
+  const fetchMock = async (url, options) => {
+    assert.strictEqual(url, '/api/tutor');
+    const body = JSON.parse(options.body);
+    const { statusCode, payload } = await invokeTutor({ method: options.method, body });
+    return {
+      ok: statusCode >= 200 && statusCode < 300,
+      status: statusCode,
+      async json() {
+        return payload;
+      },
+    };
+  };
+
+  try {
+    const appSource = fs.readFileSync(path.resolve(__dirname, '../app.js'), 'utf8');
+    vm.runInNewContext(appSource, {
+      document: documentMock,
+      fetch: fetchMock,
+      console,
+    });
+
+    assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 0 / 3');
+    assert.strictEqual(domElements.get('hint-badge').textContent, 'Hints 0 / 2');
+
+    // Submit wrong answer 1 -> Turn 1 / 3, Hints 1 / 2
+    domElements.get('learner-input').value = 'mid = 3, found at index 2';
+    await domElements.get('chat-form').trigger('submit', { preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 1 / 3');
+    assert.strictEqual(domElements.get('hint-badge').textContent, 'Hints 1 / 2');
+
+    // Submit wrong answer 2 -> Turn 2 / 3, Hints 2 / 2
+    domElements.get('learner-input').value = 'low = 4, mid = 6';
+    await domElements.get('chat-form').trigger('submit', { preventDefault() {} });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 2 / 3');
+    assert.strictEqual(domElements.get('hint-badge').textContent, 'Hints 2 / 2');
+
+    // Reset via Start New Run -> Turn 0 / 3, Hints 0 / 2
+    await domElements.get('new-run-btn').trigger('click');
+    assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 0 / 3');
+    assert.strictEqual(domElements.get('hint-badge').textContent, 'Hints 0 / 2');
+  } finally {
+    if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
   }
 });
 
