@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The AI Learning Companion — Teach, Don't Tell</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">BS</span>
+        <div>
+          <h1>The AI Learning Companion</h1>
+          <p class="subtitle">Teach, Don't Tell — Socratic Binary Search Tutor</p>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="new-run-btn" class="btn btn-secondary">
+          Start New Run
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="workspace">
+    <!-- Left Column: Always-Visible Practice Problem Card -->
+    <section class="problem-column" aria-labelledby="problem-heading">
+      <article class="card problem-card">
+        <div class="card-header">
+          <div>
+            <span class="eyebrow">Concept Card — Source of Truth</span>
+            <h2 id="problem-heading">Topic: Binary Search</h2>
+          </div>
+          <div class="meta-pills" aria-label="Algorithm properties">
+            <span class="pill pill-neutral">O(log n) time</span>
+            <span class="pill pill-neutral">O(1) space</span>
+          </div>
+        </div>
+
+        <div class="rule-bar" aria-label="Problem rules">
+          <span>Sorted ascending</span>
+          <span aria-hidden="true">•</span>
+          <span>0-based indexing</span>
+          <span aria-hidden="true">•</span>
+          <code>mid = floor((low + high) / 2)</code>
+        </div>
+
+        <div class="array-section">
+          <div class="array-header">
+            <span class="section-label">Array (indices 0–8)</span>
+            <span class="target-badge">Target: <strong>31</strong></span>
+          </div>
+          <div class="array-grid" role="group" aria-label="Sorted array with indices 0 to 8">
+            <div class="array-cell"><span class="cell-index">0</span><span class="cell-value">3</span></div>
+            <div class="array-cell"><span class="cell-index">1</span><span class="cell-value">8</span></div>
+            <div class="array-cell"><span class="cell-index">2</span><span class="cell-value">12</span></div>
+            <div class="array-cell"><span class="cell-index">3</span><span class="cell-value">17</span></div>
+            <div class="array-cell"><span class="cell-index">4</span><span class="cell-value">23</span></div>
+            <div class="array-cell"><span class="cell-index">5</span><span class="cell-value">31</span></div>
+            <div class="array-cell"><span class="cell-index">6</span><span class="cell-value">38</span></div>
+            <div class="array-cell"><span class="cell-index">7</span><span class="cell-value">42</span></div>
+            <div class="array-cell"><span class="cell-index">8</span><span class="cell-value">56</span></div>
+          </div>
+        </div>
+
+        <div class="checklist-section">
+          <h3 class="section-label">Learner Task Checklist</h3>
+          <p class="checklist-intro">
+            Trace Binary Search to find target <strong>31</strong> and include all 5 items in your response:
+          </p>
+          <ol class="task-checklist">
+            <li>Initial values of <code>low</code> and <code>high</code></li>
+            <li><code>mid</code> index &amp; <code>array[mid]</code> in every iteration</li>
+            <li>How <code>low</code> or <code>high</code> updates after each comparison</li>
+            <li>Final index where target is found</li>
+            <li>Number of middle elements inspected</li>
+          </ol>
+        </div>
+
+        <details class="concept-drawer">
+          <summary class="concept-summary">
+            <span>Binary Search Concept Notes</span>
+            <span class="chevron" aria-hidden="true">▾</span>
+          </summary>
+          <div class="concept-body">
+            <ul>
+              <li><strong>Precondition:</strong> Works only on a sorted array (here, ascending order).</li>
+              <li><strong>Initial bounds:</strong> For an array of length <code>n</code> with 0-based indexing, start with <code>low = 0</code> and <code>high = n - 1</code>.</li>
+              <li><strong>Loop condition:</strong> Continue while <code>low &lt;= high</code>.</li>
+              <li><strong>Middle calculation:</strong> Compute <code>mid = floor((low + high) / 2)</code> (integer division rounding down).</li>
+              <li><strong>Comparison &amp; pointer update:</strong>
+                <ul>
+                  <li>If <code>array[mid] === target</code>, stop—you found the target at <code>mid</code>.</li>
+                  <li>If <code>target &gt; array[mid]</code>, the target cannot be in the left half or at <code>mid</code>, so set <code>low = mid + 1</code>.</li>
+                  <li>If <code>target &lt; array[mid]</code>, the target cannot be in the right half or at <code>mid</code>, so set <code>high = mid - 1</code>.</li>
+                </ul>
+              </li>
+              <li><strong>Complexity:</strong> Each check halves the search space, giving <code>O(log n)</code> time and <code>O(1)</code> iterative extra space.</li>
+            </ul>
+          </div>
+        </details>
+      </article>
+    </section>
+
+    <!-- Right Column: Interactive Socratic Tutor & Summary -->
+    <section class="tutor-column" aria-labelledby="tutor-heading">
+      <article class="card tutor-card">
+        <div class="tutor-toolbar">
+          <div>
+            <h2 id="tutor-heading">Interactive Socratic Tutor</h2>
+            <p class="toolbar-note">Max 3 turns • Up to 2 progressive hints</p>
+          </div>
+          <div class="status-controls">
+            <div class="status-badges" aria-live="polite">
+              <span id="turn-badge" class="pill pill-turn">Turn 0 / 3</span>
+              <span id="hint-badge" class="pill pill-hint">Hints 0 / 2</span>
+            </div>
+            <button type="button" id="show-solution-btn" class="btn btn-outline">
+              Show Solution
+            </button>
+          </div>
+        </div>
+
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-label="Tutor conversation">
+          <!-- Messages rendered dynamically by app.js -->
+        </div>
+
+        <div id="loading-indicator" class="loading-indicator" hidden aria-live="polite">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>Tutor is reviewing your trace...</span>
+        </div>
+
+        <section id="summary-card" class="summary-card" hidden aria-labelledby="summary-heading">
+          <div class="summary-header">
+            <div>
+              <span class="eyebrow">Run Complete</span>
+              <h3 id="summary-heading">Understanding Summary</h3>
+            </div>
+            <span id="summary-label-badge" class="understanding-badge"></span>
+          </div>
+          <p id="summary-reason" class="summary-reason"></p>
+          <div class="next-step-box">
+            <strong>Personalized Next Step</strong>
+            <p id="summary-next-step"></p>
+          </div>
+
+          <div id="worked-solution-section" class="worked-solution" hidden>
+            <h4>Worked Reference Solution (Target = 31)</h4>
+            <div class="table-wrap">
+              <table class="solution-table">
+                <thead>
+                  <tr>
+                    <th>Iteration</th>
+                    <th>low</th>
+                    <th>high</th>
+                    <th>mid</th>
+                    <th>array[mid]</th>
+                    <th>Comparison &amp; Update</th>
+                  </tr>
+                </thead>
+                <tbody id="solution-table-body"></tbody>
+              </table>
+            </div>
+            <p id="solution-final-note" class="solution-final-note"></p>
+          </div>
+        </section>
+
+        <form id="chat-form" class="chat-composer" novalidate>
+          <label for="learner-input" class="sr-only">Your Binary Search trace</label>
+          <textarea
+            id="learner-input"
+            rows="3"
+            placeholder="Write your Binary Search trace for target 31 (initial low/high, each mid & array[mid], updates, final index, and number of middle elements inspected)..."
+          ></textarea>
+          <div class="composer-footer">
+            <span id="composer-status" class="composer-hint">
+              Press Enter to send (Shift+Enter for a new line). Every submission counts as 1 turn.
+            </span>
+            <button type="submit" id="send-btn" class="btn btn-primary">
+              Send Response
+            </button>
+          </div>
+        </form>
+      </article>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
