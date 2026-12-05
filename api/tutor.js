@@ -252,7 +252,7 @@ function buildGeminiSystemPrompt(stateBeforeTurn, newTurnCount) {
         'THIS IS TURN 1 OF 3 (hintsUsed so far = 0, clarificationUsed = false):\n' +
         '- If the learner answer is completely correct on all 5 checklist items -> classification = "correct".\n' +
         '- If essential checklist info is missing AND the learner made ZERO errors/wrong numbers (e.g., only gave accurate initial low=0, high=8) -> classification = "missing_info", ask 1 brief neutral clarifying question (NO clues, NO formulas solved, NO numbers like 4, 23, 38, 5).\n' +
-        '- If the learner states ANY wrong index/value/update/count, says "I don\'t know", or gives an incorrect/partial answer -> classification = "incorrect" or "partial" (NOT "missing_info"), give HINT 1 ONLY: guide them to calculate the first mid using floor((low + high) / 2) with 0-based bounds 0..8 and compare array[mid] with 31. Do NOT reveal mid=4, 23, later steps, or index 5.'
+        '- If the learner describes linear search (checking elements one by one), states ANY wrong index/value/update/count, says "I don\'t know", or gives an incorrect/partial answer -> classification = "incorrect" or "partial" (NEVER "missing_info"), give HINT 1 ONLY: guide them to calculate the first mid using floor((low + high) / 2) with 0-based bounds 0..8 and compare array[mid] with 31. Do NOT reveal mid=4, 23, later steps, or index 5.'
       );
     }
     if (newTurnCount === 2) {
@@ -405,6 +405,69 @@ async function callGemini(message, stateBeforeTurn, newTurnCount) {
   }
 }
 
+function detectDeterministicMisconception(message) {
+  if (typeof message !== 'string') return null;
+  const currentLower = message.toLowerCase();
+
+  if (/\b(i\s*don'?t\s*know|idk|no\s*idea|not\s*sure|confused|stuck|help\s*me)\b/i.test(message)) {
+    return 'needing guidance on how to start the Binary Search trace';
+  }
+  if (
+    /\b(one\s+by\s+one|each\s+element|every\s+element|sequentially|linear\s*search|from\s+(?:the\s+)?left\s+to\s+right)\b/i.test(
+      currentLower
+    ) ||
+    /\b3\s*,\s*8\s*,\s*12\b/.test(currentLower)
+  ) {
+    return 'treating Binary Search like linear search (checking elements one by one instead of jumping to mid)';
+  }
+  if (/\b1\b.*\b9\b/.test(currentLower) && !/\b0\b.*\b8\b/.test(currentLower)) {
+    return 'using 1-based indexing instead of 0-based indexing (0 to 8)';
+  }
+  if (/\b4\.5\b/.test(currentLower)) {
+    return 'forgetting to apply floor((low + high) / 2) to get integer mid index 4';
+  }
+  if (
+    /\blow\s*=\s*(?:1|2|3|4|6|7|8)\b/.test(currentLower) &&
+    !/\blow\s*=\s*0\b/.test(currentLower) &&
+    !/\blow\s*=\s*5\b/.test(currentLower)
+  ) {
+    return 'incorrect low boundary value or update (should start at 0 and update to mid + 1 = 5)';
+  }
+  if (
+    /\bhigh\s*=\s*(?:0|1|2|3|4|6|7|9)\b/.test(currentLower) &&
+    !/\bhigh\s*=\s*8\b/.test(currentLower) &&
+    !/\bhigh\s*=\s*5\b/.test(currentLower)
+  ) {
+    return 'incorrect high boundary value or update (should start at 8 and update to mid - 1 = 5)';
+  }
+  if (/\bmid\s*(?:index)?\s*(?:is|=|:)?\s*(?:0|1|2|3|7|8|9)\b/i.test(currentLower)) {
+    return 'incorrect mid index calculation using floor((low + high) / 2)';
+  }
+  if (
+    /(?:found|located|final\s+index|result|answer)\s*(?:is|=|:|\s+at)?\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(
+      message
+    ) ||
+    /\btarget(?:\s+31)?\s+(?:is\s+)?at\s+(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(message) ||
+    /^\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\s*$/i.test(currentLower.trim()) ||
+    /\b(?:1|2|4|5|6|7|8|9)\s*(?:middle\s+elements?|inspections?|iterations?|checks?|steps?)\b/i.test(
+      message
+    ) ||
+    /\b(?:1|2|4|5|6|7|8|9)\s*elements?\s+(?:are\s+|were\s+)?(?:inspected|checked|visited|compared)\b/i.test(
+      message
+    ) ||
+    /\b(?:inspected|checked|visited|compared)\s*(?:is|=|:)?\s*(?:1|2|4|5|6|7|8|9)\s*elements?\b/i.test(
+      message
+    )
+  ) {
+    return 'incorrect final index or count of middle elements inspected';
+  }
+  if (/^\s*(?:no|wrong|guess|\d+)\s*$/i.test(currentLower.trim())) {
+    return 'incomplete or incorrect numerical guess without tracing Binary Search';
+  }
+
+  return null;
+}
+
 function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
   const learnerHistoryText = stateBeforeTurn.history
     .filter((h) => h.role === 'learner')
@@ -412,11 +475,10 @@ function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
     .join('\n');
   const combined = `${learnerHistoryText}\n${message}`.toLowerCase();
 
-  const isStuckPhrase =
-    /\b(i\s*don'?t\s*know|idk|no\s*idea|not\s*sure|confused|stuck|help\s*me)\b/i.test(message);
+  const misconception = detectDeterministicMisconception(message);
 
   const hasBinarySearchTerms =
-    isStuckPhrase ||
+    Boolean(misconception) ||
     /\b(low|high|mid|middle|index|indices|array|binary\s*search|target|floor|iteration|step|compare|element)\b/i.test(
       message
     ) ||
@@ -436,34 +498,6 @@ function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
           ? buildDefaultNextStep('Getting Started', null)
           : null,
     };
-  }
-
-  // Detect common misconceptions or wrong claims in the current message
-  const currentLower = message.toLowerCase();
-  let misconception = null;
-  if (isStuckPhrase) {
-    misconception = 'needing guidance on how to start the Binary Search trace';
-  } else if (/\b1\b.*\b9\b/.test(currentLower) && !/\b0\b.*\b8\b/.test(currentLower)) {
-    misconception = 'using 1-based indexing instead of 0-based indexing (0 to 8)';
-  } else if (/\b4\.5\b/.test(currentLower)) {
-    misconception = 'forgetting to apply floor((low + high) / 2) to get integer mid index 4';
-  } else if (/\blow\s*=\s*(?:1|2|3|4|6|7|8)\b/.test(currentLower) && !/\blow\s*=\s*0\b/.test(currentLower) && !/\blow\s*=\s*5\b/.test(currentLower)) {
-    misconception = 'incorrect low boundary value or update (should start at 0 and update to mid + 1 = 5)';
-  } else if (/\bhigh\s*=\s*(?:0|1|2|3|4|6|7|9)\b/.test(currentLower) && !/\bhigh\s*=\s*8\b/.test(currentLower) && !/\bhigh\s*=\s*5\b/.test(currentLower)) {
-    misconception = 'incorrect high boundary value or update (should start at 8 and update to mid - 1 = 5)';
-  } else if (/\bmid\s*(?:index)?\s*(?:is|=|:)?\s*(?:0|1|2|3|7|8|9)\b/i.test(currentLower)) {
-    misconception = 'incorrect mid index calculation using floor((low + high) / 2)';
-  } else if (
-    /(?:found|located|final\s+index|result|answer)\s*(?:is|=|:|\s+at)?\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(
-      message
-    ) ||
-    /\btarget(?:\s+31)?\s+(?:is\s+)?at\s+(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\b/i.test(message) ||
-    /^\s*(?:index\s*)?(?:0|1|2|3|4|6|7|8|9)\s*$/i.test(currentLower.trim()) ||
-    /\b(?:1|2|4|5|6)\s*(?:middle\s*elements|inspections|iterations|checks|steps)/i.test(message)
-  ) {
-    misconception = 'incorrect final index or count of middle elements inspected';
-  } else if (/^\s*(?:no|wrong|guess|\d+)\s*$/i.test(currentLower.trim())) {
-    misconception = 'incomplete or incorrect numerical guess without tracing Binary Search';
   }
 
   // Check completeness against the 5 checklist items
@@ -543,15 +577,27 @@ function evaluateWithFallback(message, stateBeforeTurn, newTurnCount) {
   };
 }
 
-function enforceStateMachine(rawResult, stateBeforeTurn, newTurnCount, fallbackUsed) {
+function enforceStateMachine(
+  rawResult,
+  stateBeforeTurn,
+  newTurnCount,
+  fallbackUsed,
+  learnerMessage = ''
+) {
   let classification = ALLOWED_CLASSIFICATIONS.has(rawResult?.classification)
     ? rawResult.classification
     : 'partial';
 
-  const misconception =
+  const deterministicMisconception = detectDeterministicMisconception(learnerMessage);
+  const rawMisconception =
     typeof rawResult?.misconception === 'string' && rawResult.misconception.trim()
       ? stripPercentages(rawResult.misconception.trim())
       : null;
+  const misconception = rawMisconception || deterministicMisconception;
+
+  if (deterministicMisconception && (classification === 'missing_info' || classification === 'correct')) {
+    classification = 'incorrect';
+  }
 
   let rawMessage =
     typeof rawResult?.tutorMessage === 'string' && rawResult.tutorMessage.trim()
@@ -602,7 +648,7 @@ function enforceStateMachine(rawResult, stateBeforeTurn, newTurnCount, fallbackU
           tutorMessage = buildDefaultClarification();
         }
       } else {
-        hintsUsed = Math.min(MAX_HINTS, 1);
+        hintsUsed = Math.min(MAX_HINTS, hintsUsed + 1);
         responseType = 'hint_1';
         if (!tutorMessage || containsAnswerLeak(tutorMessage) || classification === 'missing_info') {
           tutorMessage = buildDefaultHint1(misconception);
@@ -611,13 +657,13 @@ function enforceStateMachine(rawResult, stateBeforeTurn, newTurnCount, fallbackU
     } else if (newTurnCount === 2) {
       // Turn 2: clarifying questions are NOT allowed; give next progressive hint
       if (hintsUsed === 0) {
-        hintsUsed = 1;
+        hintsUsed = Math.min(MAX_HINTS, hintsUsed + 1);
         responseType = 'hint_1';
         if (!tutorMessage || containsAnswerLeak(tutorMessage) || classification === 'missing_info') {
           tutorMessage = buildDefaultHint1(misconception);
         }
       } else {
-        hintsUsed = MAX_HINTS;
+        hintsUsed = Math.min(MAX_HINTS, hintsUsed + 1);
         responseType = 'hint_2';
         if (!tutorMessage || containsAnswerLeak(tutorMessage)) {
           tutorMessage = buildDefaultHint2(misconception);
@@ -677,6 +723,10 @@ function enforceStateMachine(rawResult, stateBeforeTurn, newTurnCount, fallbackU
     solutionRevealed,
     workedSolution: solutionRevealed ? WORKED_SOLUTION : null,
     summary,
+    turnCount: newTurnCount,
+    hintsUsed,
+    clarificationUsed,
+    runEnded,
     state: {
       turnCount: newTurnCount,
       hintsUsed,
@@ -754,6 +804,10 @@ module.exports = async function handler(req, res) {
   if (stateBeforeTurn.runEnded || stateBeforeTurn.turnCount >= MAX_TURNS) {
     sendJson(res, 400, {
       error: 'This run has already ended. Click "Start New Run" to begin a new attempt.',
+      turnCount: stateBeforeTurn.turnCount,
+      hintsUsed: stateBeforeTurn.hintsUsed,
+      clarificationUsed: stateBeforeTurn.clarificationUsed,
+      runEnded: true,
       state: {
         turnCount: stateBeforeTurn.turnCount,
         hintsUsed: stateBeforeTurn.hintsUsed,
@@ -861,6 +915,12 @@ module.exports = async function handler(req, res) {
     aiResult = evaluateWithFallback(trimmedMessage, stateBeforeTurn, newTurnCount);
   }
 
-  const finalPayload = enforceStateMachine(aiResult, stateBeforeTurn, newTurnCount, fallbackUsed);
+  const finalPayload = enforceStateMachine(
+    aiResult,
+    stateBeforeTurn,
+    newTurnCount,
+    fallbackUsed,
+    trimmedMessage
+  );
   sendJson(res, 200, finalPayload);
 };

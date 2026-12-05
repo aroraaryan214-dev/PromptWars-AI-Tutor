@@ -405,22 +405,48 @@ test('7. Fallback mode activates cleanly when Gemini API fails or times out', as
   }
 });
 
-test('8. Short wrong answers and stuck phrases increment turnCount and hintsUsed', async () => {
+test('8. Wrong answers (including linear search / one-by-one) increment turnCount and hintsUsed', async () => {
+  const linearSearchAnswer =
+    'Binary Search checks 3, 8, 12, 17, 23 and 31 one by one, so 6 elements are inspected.';
   const origKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
 
   try {
-    for (const wrongInput of ['mid=3', 'index 2', "I don't know", '4']) {
+    for (const wrongInput of [linearSearchAnswer, 'mid=3', 'index 2', "I don't know", '4']) {
       const res = await invokeTutor({
         body: { message: wrongInput, state: createInitialState() },
       });
       assert.strictEqual(res.statusCode, 200, `Expected 200 for "${wrongInput}"`);
-      assert.strictEqual(res.payload.state.turnCount, 1, `Expected turnCount=1 for "${wrongInput}"`);
-      assert.strictEqual(res.payload.state.hintsUsed, 1, `Expected hintsUsed=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.turnCount, 1, `Expected top-level turnCount=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.hintsUsed, 1, `Expected top-level hintsUsed=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.state.turnCount, 1, `Expected state.turnCount=1 for "${wrongInput}"`);
+      assert.strictEqual(res.payload.state.hintsUsed, 1, `Expected state.hintsUsed=1 for "${wrongInput}"`);
       assert.strictEqual(res.payload.responseType, 'hint_1', `Expected hint_1 for "${wrongInput}"`);
     }
   } finally {
     if (origKey !== undefined) process.env.GEMINI_API_KEY = origKey;
+  }
+
+  // Even if Gemini erroneously classifies the linear-search answer as missing_info, state machine overrides to Hint 1
+  const mock = mockGeminiResponse({
+    classification: 'missing_info',
+    misconception: null,
+    tutorMessage: 'Can you share your initial low and high values?',
+    summaryReason: null,
+    nextStep: null,
+  });
+  try {
+    const res = await invokeTutor({
+      body: { message: linearSearchAnswer, state: createInitialState() },
+    });
+    assert.strictEqual(res.statusCode, 200);
+    assert.strictEqual(res.payload.turnCount, 1);
+    assert.strictEqual(res.payload.hintsUsed, 1);
+    assert.strictEqual(res.payload.state.turnCount, 1);
+    assert.strictEqual(res.payload.state.hintsUsed, 1);
+    assert.strictEqual(res.payload.responseType, 'hint_1');
+  } finally {
+    mock.restore();
   }
 });
 
@@ -515,8 +541,9 @@ test('9. Frontend app.js immediately updates Turn X / 3 and Hints X / 2 DOM badg
     assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 0 / 3');
     assert.strictEqual(domElements.get('hint-badge').textContent, 'Hints 0 / 2');
 
-    // Submit wrong answer 1 -> Turn 1 / 3, Hints 1 / 2
-    domElements.get('learner-input').value = 'mid = 3, found at index 2';
+    // Submit linear-search wrong answer 1 -> Turn 1 / 3, Hints 1 / 2
+    domElements.get('learner-input').value =
+      'Binary Search checks 3, 8, 12, 17, 23 and 31 one by one, so 6 elements are inspected.';
     await domElements.get('chat-form').trigger('submit', { preventDefault() {} });
     await new Promise((resolve) => setTimeout(resolve, 15));
     assert.strictEqual(domElements.get('turn-badge').textContent, 'Turn 1 / 3');

@@ -219,11 +219,16 @@
         throw new Error(data?.error || `Request failed with status ${response.status}`);
       }
 
-      // Sync authoritative state returned by the server
+      // Sync authoritative state returned by the server (supports top-level and nested state)
       const serverState =
-        data && typeof data.state === 'object' && data.state !== null ? data.state : data;
-      const parsedTurn = Number(serverState?.turnCount);
-      const parsedHints = Number(serverState?.hintsUsed);
+        data && typeof data.state === 'object' && data.state !== null ? data.state : {};
+      const rawTurnCount = data?.turnCount ?? serverState.turnCount;
+      const rawHintsUsed = data?.hintsUsed ?? serverState.hintsUsed;
+      const rawClarificationUsed = data?.clarificationUsed ?? serverState.clarificationUsed;
+      const rawRunEnded = data?.runEnded ?? serverState.runEnded;
+
+      const parsedTurn = Number(rawTurnCount);
+      const parsedHints = Number(rawHintsUsed);
       const nextTurnCount = Number.isFinite(parsedTurn)
         ? Math.max(0, Math.min(MAX_TURNS, Math.trunc(parsedTurn)))
         : Math.min(MAX_TURNS, priorState.turnCount + 1);
@@ -234,8 +239,8 @@
       state = {
         turnCount: nextTurnCount,
         hintsUsed: nextHintsUsed,
-        clarificationUsed: Boolean(serverState?.clarificationUsed),
-        runEnded: Boolean(serverState?.runEnded),
+        clarificationUsed: Boolean(rawClarificationUsed),
+        runEnded: Boolean(rawRunEnded),
         history: [
           ...priorState.history,
           { role: 'learner', content: action === 'show_solution' ? 'Show Solution' : message },
